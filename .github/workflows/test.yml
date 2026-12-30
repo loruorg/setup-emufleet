@@ -38,6 +38,24 @@ jobs:
           maestro/bin/maestro test flow.yaml
         env:
           MAESTRO_CLI_NO_ANALYTICS: 1
+  gradle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        with:
+          accept-android-licenses: true
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 9.9.4
+      - run: gradle connectedCheck --stacktrace
+        working-directory: test
+      - run: grep -rq 'tests="1" failures="0"' test/app/build/outputs/androidTest-results
   refusal:
     runs-on: ubuntu-latest
     steps:
