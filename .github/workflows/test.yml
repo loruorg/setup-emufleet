@@ -26,7 +26,8 @@ jobs:
           adb shell getprop ro.build.version.release
           test "$(adb shell settings get global window_animation_scale)" = 0
       - name: EmuFleet controls the device
-        run: emufleet call screenshot "$(jq -nc --arg id "$DEVICE" '{device_id: $id}')"
+        run: |
+          emufleet call screenshot "$(jq -nc --arg id "$DEVICE" '{device_id: $id}')"
         env:
           DEVICE: ${{ steps.android.outputs.device }}
       - name: Run a Maestro flow
