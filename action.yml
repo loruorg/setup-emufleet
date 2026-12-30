@@ -1,0 +1,105 @@
+name: Set up EmuFleet
+description: Starts an Android emulator in a job, without Android Studio. For adb, Appium, pytest, Maestro and Gradle tests.
+author: EmuFleet
+branding:
+  icon: smartphone
+  color: gray-dark
+inputs:
+  accept-android-licenses:
+    description: "`true` when you accept Google's Android SDK license, for the emulator and the system image."
+    required: true
+  version:
+    description: The version of EmuFleet, such as `0.3.0`.
+    default: latest
+  image:
+    description: The Android version, as the id of a system image, such as `system-images;android-35;google_apis;x86_64`. Empty takes the newest stable one.
+    default: ""
+  boot-timeout:
+    description: The seconds to wait for Android.
+    default: "300"
+  disable-animations:
+    description: "`true` turns the animations of Android off, so that UI tests are faster and steadier."
+    default: "true"
+outputs:
+  device:
+    description: The name of the device in EmuFleet.
+    value: ${{ steps.device.outputs.device }}
+  serial:
+    description: The adb serial of the device, such as `emulator-5554`.
+    value: ${{ steps.device.outputs.serial }}
+runs:
+  using: composite
+  steps:
+    - name: Check the runner
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS-$RUNNER_ARCH" != Linux-X64 ] || [ ! -e /dev/kvm ]; then
+          echo "::error::The Android emulator needs a Linux x64 runner with KVM, such as ubuntu-latest. This is $RUNNER_OS $RUNNER_ARCH."
+          exit 1
+        fi
+        if [ "$ACCEPT" != true ]; then
+          echo "::error::Set accept-android-licenses to true when you accept Google's license: https://developer.android.com/studio/terms"
+          exit 1
+        fi
+      env:
+        ACCEPT: ${{ inputs.accept-android-licenses }}
+    - name: Install EmuFleet
+      shell: bash
+      run: |
+        folder=$(mktemp -d "$RUNNER_TEMP/emufleet-XXXX")
+        tag=()
+        if [ "$VERSION" != latest ]; then tag=("v${VERSION#v}"); fi
+        gh release download "${tag[@]}" --repo loruorg/emufleet --dir "$folder" --pattern '*_amd64.deb' --pattern SHA256SUMS.txt
+        (cd "$folder" && sha256sum --check --ignore-missing --strict SHA256SUMS.txt)
+        sudo apt-get update -qq
+        sudo apt-get install -yqq "$folder"/*_amd64.deb xvfb > /dev/null
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ inputs.version }}
+    - name: Download Android
+      shell: bash
+      run: |
+        # The app needs a screen.
+        nohup Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+        export DISPLAY=:99
+        echo "DISPLAY=$DISPLAY" >> "$GITHUB_ENV"
+        image=()
+        if [ -n "$IMAGE" ]; then image=(--image "$IMAGE"); fi
+        emufleet setup --accept-licenses "${image[@]}"
+        emufleet api on
+      env:
+        IMAGE: ${{ inputs.image }}
+    - name: Start the device
+      id: device
+      shell: bash
+      run: |
+        name=$(emufleet call list_devices | jq -r '.[0].display_name')
+        id=$(jq -nc --arg id "$name" '{device_id: $id}')
+        emufleet call start_device "$id" > /dev/null
+        record=$(emufleet call wait_for_boot "$(jq -c --argjson s "$TIMEOUT" '. + {timeout_seconds: $s}' <<< "$id")")
+        serial="emulator-$(jq -r .port <<< "$record")"
+        echo "$name runs as $serial"
+        if [ "$ANIMATIONS_OFF" = true ]; then
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            emufleet call shell "$(jq -c --arg c "settings put global $scale 0" '. + {command: $c}' <<< "$id")" > /dev/null
+          done
+        fi
+        data="$HOME/.local/share/emufleet"
+        # A tool with an adb connection of its own, such as Maestro, reads the key here. The device trusts this one.
+        mkdir -p ~/.android
+        if [ ! -e ~/.android/adbkey ]; then cp "$data"/home/.android/adbkey "$data"/home/.android/adbkey.pub ~/.android/; fi
+        echo "$data/sdk/platform-tools" >> "$GITHUB_PATH"
+        {
+          echo "ANDROID_ADB_SERVER_PORT=5137"
+          echo "ANDROID_SERIAL=$serial"
+        } >> "$GITHUB_ENV"
+        {
+          echo "device=$name"
+          echo "serial=$serial"
+        } >> "$GITHUB_OUTPUT"
+      env:
+        TIMEOUT: ${{ inputs.boot-timeout }}
+        ANIMATIONS_OFF: ${{ inputs.disable-animations }}

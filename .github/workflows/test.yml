@@ -1,0 +1,49 @@
+name: Test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["", "system-images;android-34;google_apis;x86_64"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        id: android
+        with:
+          accept-android-licenses: true
+          image: ${{ matrix.image }}
+      - name: adb finds the device
+        run: |
+          test "$(adb get-state)" = device
+          adb shell getprop ro.build.version.release
+          test "$(adb shell settings get global window_animation_scale)" = 0
+      - name: EmuFleet controls the device
+        run: emufleet call screenshot "$(jq -nc --arg id "$DEVICE" '{device_id: $id}')"
+        env:
+          DEVICE: ${{ steps.android.outputs.device }}
+      - name: Run a Maestro flow
+        run: |
+          curl -fsSL --retry 3 -o maestro.zip https://github.com/mobile-dev-inc/maestro/releases/latest/download/maestro.zip
+          unzip -q maestro.zip
+          printf 'appId: com.android.settings\n---\n- launchApp\n- assertVisible: ".*[Nn]etwork.*"\n' > flow.yaml
+          maestro/bin/maestro test flow.yaml
+        env:
+          MAESTRO_CLI_NO_ANALYTICS: 1
+  refusal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./
+        id: android
+        continue-on-error: true
+        with:
+          accept-android-licenses: false
+      - run: test "${{ steps.android.outcome }}" = failure
