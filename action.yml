@@ -20,6 +20,9 @@ inputs:
   disable-animations:
     description: "`true` turns the animations of Android off, so that UI tests are faster and steadier."
     default: "true"
+  free-disk-space:
+    description: "`true` removes CodeQL, Haskell, Swift and .NET from a GitHub-hosted runner, one after the other, until 14 GB are free. A runner with enough space keeps them."
+    default: "true"
 outputs:
   device:
     description: The name of the device in EmuFleet.
@@ -43,6 +46,25 @@ runs:
         fi
       env:
         ACCEPT: ${{ inputs.accept-android-licenses }}
+    - name: Make room for Android
+      shell: bash
+      run: |
+        # 6 GB to install, and 8 GB that the emulator wants before the first start of a device.
+        need=14
+        free() { df --output=avail -BG "$HOME" | tail -n 1 | tr -dc '0-9'; }
+        if [ "$FREE" = true ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
+          for folder in /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/share/dotnet; do
+            if [ "$(free)" -ge "$need" ]; then break; fi
+            if [ ! -d "$folder" ]; then continue; fi
+            echo "$(free) GB are free. Removing $folder."
+            sudo rm -rf "$folder"
+          done
+        fi
+        if [ "$(free)" -lt "$need" ]; then
+          echo "::warning::Only $(free) GB are free, and a new Android device needs about $need GB. If the next steps fail, delete what the job does not use first."
+        fi
+      env:
+        FREE: ${{ inputs.free-disk-space }}
     - name: Install EmuFleet
       shell: bash
       run: |
@@ -95,6 +117,8 @@ runs:
         serial="emulator-$(jq -r .port <<< "$record")"
         echo "$name runs as $serial"
         run() { emufleet call shell "$(jq -c --arg c "$1" '. + {command: $c}' <<< "$id")" | jq -r .stdout; }
+        # On a slow runner a new Android can say that its own interface does not respond, on top of the app.
+        run 'settings put global hide_error_dialogs 1'
         if [ "$ANIMATIONS_OFF" = true ]; then
           for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
             run "settings put global $scale 0"

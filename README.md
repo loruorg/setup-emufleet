@@ -29,6 +29,10 @@ it without Android Studio. `accept-android-licenses: true` says that you accept
 | `version` | `latest` | The version of EmuFleet |
 | `boot-timeout` | `300` | The seconds to wait for Android |
 | `disable-animations` | `true` | Turns the animations of Android off |
+| `free-disk-space` | `true` | Makes room on a GitHub-hosted runner with less than 14 GB free. It removes CodeQL, Haskell, Swift and .NET, one after the other, until there is enough |
+
+The action also hides the dialogs of Android for an app that crashes or does not respond, so that they do not cover the app
+under test. The crash is still in the log.
 
 The outputs `device` and `serial` have the name of the device in EmuFleet and its adb serial.
 
@@ -57,7 +61,7 @@ battery, the network or the location:
 
 ## Runners
 
-The emulator needs Linux x64 with KVM. `ubuntu-latest` has it. The macOS runners on Apple silicon cannot run it.
+The emulator needs Linux x64 with KVM, and about 14 GB of free disk. `ubuntu-latest` has both. The macOS runners on Apple silicon cannot run it.
 
 Guide: [emufleet.com/integrations/github-actions](https://emufleet.com/integrations/github-actions). MIT license. EmuFleet is not
 affiliated with Google.
