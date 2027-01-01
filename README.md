@@ -1,7 +1,7 @@
 # Set up EmuFleet
 
-Starts an Android emulator in a GitHub Actions job. The device is ready for `adb`, Appium, pytest, Maestro and Gradle tests in
-the next steps.
+Runs an Android app in a GitHub Actions job without an emulator, on a phone that the job chooses, such as a Google Pixel 8, a Galaxy
+S24 or a Xiaomi 14. The next steps use it with `adb`, Appium, pytest or Maestro.
 
 ```yaml
 jobs:
@@ -9,15 +9,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: loruorg/setup-emufleet@v1
+      - run: ./gradlew assembleDebug
+      - uses: loruorg/setup-emufleet@v2
         with:
           accept-android-licenses: true
-      - run: adb install app/build/outputs/apk/debug/app-debug.apk
-      - run: adb shell am start -n com.example.app/.MainActivity
+          app: app/build/outputs/apk/debug/app-debug.apk
+          phone: samsung-galaxy-s24
+          country: DE
+      - run: maestro test flow.yaml
 ```
 
-The action installs [EmuFleet](https://emufleet.com), a free, open-source app that downloads Google's Android emulator and runs
-it without Android Studio. `accept-android-licenses: true` says that you accept
+The action installs [EmuFleet](https://emufleet.com), a free, open-source app that runs Android apps as programs of the computer. It
+downloads the Android files from Google, about 700 MB. `accept-android-licenses: true` says that you accept
 [Google's Android SDK license](https://developer.android.com/studio/terms).
 
 ## Inputs
@@ -25,43 +28,57 @@ it without Android Studio. `accept-android-licenses: true` says that you accept
 | Input | Default | |
 | --- | --- | --- |
 | `accept-android-licenses` | required | `true` when you accept Google's license |
-| `image` | the newest stable Android | The id of a system image, such as `system-images;android-35;google_apis;x86_64`. [All images](https://emufleet.com/android-emulator-system-images) |
-| `version` | `latest` | The version of EmuFleet |
-| `boot-timeout` | `300` | The seconds to wait for Android |
-| `disable-animations` | `true` | Turns the animations of Android off |
-| `free-disk-space` | `true` | Makes room on a GitHub-hosted runner with less than 14 GB free. It removes CodeQL, Haskell, Swift and .NET, one after the other, until there is enough |
+| `app` | none | The path of an APK, APKS, XAPK or APKM file that opens on the phone. Without it, the action makes only the phone |
+| `phone` | `google-pixel-8` | The model. `emufleet call list_phone_models` prints all of them |
+| `country` | `US` | Two letters. The phone gets a SIM, a language, a time zone and a place of this country |
+| `version` | `latest` | The version of EmuFleet, 0.4.0 or later |
 
-The action also hides the dialogs of Android for an app that crashes or does not respond, so that they do not cover the app
-under test. The crash is still in the log.
+## Outputs
 
-The outputs `device` and `serial` have the name of the device in EmuFleet and its adb serial.
+| Output | |
+| --- | --- |
+| `phone` | The name of the phone in EmuFleet |
+| `app` | The id of the app in EmuFleet, for `emufleet call` |
+| `serial` | The address of the app for `adb`, such as `127.0.0.1:47500` |
 
 ## Test tools
 
-`adb` is on the PATH, and `ANDROID_ADB_SERVER_PORT` and `ANDROID_SERIAL` point it at the device.
+`adb` is on the PATH, and `ANDROID_SERIAL` points it at the app. For `adb`, each open app is a device of its own.
 
 ```yaml
+      # Instrumented tests with Gradle
+      - run: ./gradlew connectedCheck
       # Maestro
       - run: maestro test flow.yaml
-      # Gradle
-      - run: ./gradlew connectedCheck
       # pytest, with the pytest-emufleet plugin
-      - run: pytest --emufleet-device "${{ steps.android.outputs.device }}"
+      - run: pytest --emufleet-app app/build/outputs/apk/debug/app-debug.apk
 ```
 
-For the last line, give the step of this action the `id: android`. The [pytest](https://emufleet.com/integrations/pytest) and
-[Appium](https://emufleet.com/integrations/appium) plugins load a checkpoint of the device before each test.
+The plugins for [pytest](https://emufleet.com/integrations/pytest) and [Appium](https://emufleet.com/integrations/appium) open the app
+themselves and can make a new phone for each test. With them, leave `app` out.
 
-`emufleet call` runs each [tool of EmuFleet](https://emufleet.com/docs/tools), for example to take a screenshot or to set the
-battery, the network or the location:
+`emufleet call` runs each [tool of EmuFleet](https://emufleet.com/docs/tools), for example to change the place and the battery of the
+phone, or to take a screenshot:
 
 ```yaml
-      - run: emufleet call set_location '{"device_id":"${{ steps.android.outputs.device }}","latitude":48.8584,"longitude":2.2945}'
+      - run: emufleet call update_phone '{"phone_id":"${{ steps.android.outputs.phone }}","device":{"place":{"latitude":48.8584,"longitude":2.2945},"battery":{"percent":5}}}'
+      - run: emufleet call screenshot_computer_app '{"app_id":"${{ steps.android.outputs.app }}"}'
 ```
 
-## Runners
+For the outputs, give the step of this action the `id: android`.
 
-The emulator needs Linux x64 with KVM, and about 14 GB of free disk. `ubuntu-latest` has both. The macOS runners on Apple silicon cannot run it.
+## From version 1
+
+Version 1 started an Android emulator. EmuFleet has none any more, and `loruorg/setup-emufleet@v1` still uses EmuFleet 0.3.1.
+
+- Give your APK as `app` in place of `adb install`.
+- Take out `image`, `boot-timeout`, `disable-animations` and `free-disk-space`. The action stops when one of them is there.
+- The output `device` is now `phone`, and `serial` is the address of the app.
+
+## Limits
+
+The runner must be Linux x64, such as `ubuntu-latest`. It needs no KVM. The system is Android 14. Apps that need Google Play
+services, Google's device check or a proof from a hardware key do not run.
 
 Guide: [emufleet.com/integrations/github-actions](https://emufleet.com/integrations/github-actions). MIT license. EmuFleet is not
 affiliated with Google.
