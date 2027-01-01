@@ -16,7 +16,7 @@ jobs:
           app: app/build/outputs/apk/debug/app-debug.apk
           phone: samsung-galaxy-s24
           country: DE
-      - run: maestro test flow.yaml
+      - run: ./gradlew connectedCheck
 ```
 
 The action installs [EmuFleet](https://emufleet.com), a free, open-source app that runs Android apps as programs of the computer. It
