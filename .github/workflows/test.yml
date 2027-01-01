@@ -6,48 +6,67 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # Each run on main has its own group, so a newer push never cancels it.
+  group: test-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 jobs:
-  device:
+  app:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        image: ["", "system-images;android-34;google_apis;x86_64"]
+        phone: [google-pixel-8, samsung-galaxy-s24]
     steps:
       - uses: actions/checkout@v7
+      - name: Get an app
+        run: |
+          curl -fsSL --retry 2 -o app.apk https://f-droid.org/repo/dev.corruptedark.openchaoschess_53.apk
+          echo "3d1d63a593bd4844a3e4948b83dbb7c2e53165d8cb62c361c0a2ab20f3834e75  app.apk" | sha256sum -c
       - uses: ./
         id: android
         with:
           accept-android-licenses: true
-          image: ${{ matrix.image }}
-      - name: adb finds the device
+          app: app.apk
+          phone: ${{ matrix.phone }}
+          country: DE
+      - name: adb finds the app
         run: |
           test "$(adb get-state)" = device
-          adb shell getprop ro.build.version.release
-          test "$(adb shell settings get global window_animation_scale)" = 0
-          test "$(adb shell settings get global hide_error_dialogs)" = 1
-      - name: EmuFleet controls the device
-        run: |
-          emufleet call screenshot "$(jq -nc --arg id "$DEVICE" '{device_id: $id}')"
+          test "$(adb get-serialno)" = "$SERIAL"
+          adb shell pm list packages | grep dev.corruptedark.openchaoschess
         env:
-          DEVICE: ${{ steps.android.outputs.device }}
+          SERIAL: ${{ steps.android.outputs.serial }}
+      - name: The app is on the phone
+        run: |
+          phone=$(emufleet call get_phone "$(jq -nc --arg id "$PHONE" '{phone_id: $id, groups: ["region"]}')")
+          jq -e --arg model "$MODEL" '.model_id == $model and .country == "DE" and .device.region.locale == "de-DE"' <<< "$phone"
+          emufleet call control_computer_app "$(jq -nc --arg id "$APP" '{app_id: $id, action: "tap", arguments: {selector: "text~=about"}}')"
+          emufleet call screenshot_computer_app "$(jq -nc --arg id "$APP" '{app_id: $id}')"
+        env:
+          APP: ${{ steps.android.outputs.app }}
+          PHONE: ${{ steps.android.outputs.phone }}
+          MODEL: ${{ matrix.phone }}
       - name: Run a Maestro flow
         run: |
           curl -fsSL --retry 3 -o maestro.zip https://github.com/mobile-dev-inc/maestro/releases/latest/download/maestro.zip
           unzip -q maestro.zip
-          printf 'appId: com.android.settings\n---\n- launchApp\n- extendedWaitUntil:\n    visible: ".*[Nn]etwork.*"\n    timeout: 60000\n' > flow.yaml
+          printf 'appId: dev.corruptedark.openchaoschess\n---\n- launchApp\n- extendedWaitUntil:\n    visible: "(?i).*about.*"\n    timeout: 30000\n' > flow.yaml
           maestro/bin/maestro test flow.yaml
         env:
           MAESTRO_CLI_NO_ANALYTICS: 1
-  gradle:
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.phone }}
+          path: "*.png"
+          if-no-files-found: ignore
+  instrumented:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - uses: ./
-        with:
-          accept-android-licenses: true
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -55,30 +74,31 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 9.9.4
-      - run: gradle connectedCheck --stacktrace
+      - run: gradle assembleDebug --stacktrace
         working-directory: test
-      - run: grep -rq 'tests="1" failures="0"' test/app/build/outputs/androidTest-results
-  little-space:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: Leave 12 GB
-        run: |
-          free=$(df --output=avail -BG "$HOME" | tail -n 1 | tr -dc '0-9')
-          if [ "$free" -gt 12 ]; then fallocate -l "$((free - 12))G" "$HOME/filler"; fi
-          df -h "$HOME"
       - uses: ./
         with:
           accept-android-licenses: true
-      - run: test "$(adb get-state)" = device && df -h "$HOME"
+          app: test/app/build/outputs/apk/debug/app-debug.apk
+      - run: gradle connectedCheck --stacktrace
+        working-directory: test
+      - run: grep -rq 'tests="1" failures="0"' test/app/build/outputs/androidTest-results
   refusal:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { what: the license, accept: false }
+          - { what: an input of version 1, accept: true, image: "system-images;android-34;google_apis;x86_64" }
+          - { what: a file that is not there, accept: true, app: none.apk }
+    name: Refuses ${{ matrix.what }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./
         id: android
         continue-on-error: true
         with:
-          accept-android-licenses: false
+          accept-android-licenses: ${{ matrix.accept }}
+          image: ${{ matrix.image }}
+          app: ${{ matrix.app }}
       - run: test "${{ steps.android.outcome }}" = failure

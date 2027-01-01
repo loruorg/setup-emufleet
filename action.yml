@@ -1,70 +1,78 @@
 name: Set up EmuFleet
-description: Starts an Android emulator in a job, without Android Studio. For adb, Appium, pytest, Maestro and Gradle tests.
+description: Runs an Android app in a job without an emulator, on a Google Pixel, Samsung or Xiaomi phone that the job chooses. For adb, Appium, pytest and Maestro tests.
 author: EmuFleet
 branding:
   icon: smartphone
   color: gray-dark
 inputs:
   accept-android-licenses:
-    description: "`true` when you accept Google's Android SDK license, for the emulator and the system image."
+    description: "`true` when you accept Google's Android SDK license, for the Android files that apps need."
     required: true
-  version:
-    description: The version of EmuFleet, such as `0.3.0`.
-    default: latest
-  image:
-    description: The Android version, as the id of a system image, such as `system-images;android-35;google_apis;x86_64`. Empty takes the newest stable one.
+  app:
+    description: The path of the app that opens on the phone, as an APK, APKS, XAPK or APKM file. Empty makes only the phone.
     default: ""
+  phone:
+    description: The model of the phone, such as `samsung-galaxy-s24`. `emufleet call list_phone_models` lists all of them.
+    default: google-pixel-8
+  country:
+    description: The country of the phone in two letters, such as `DE`. It brings a SIM, a language, a time zone and a place.
+    default: US
+  version:
+    description: The version of EmuFleet, such as `0.4.0`.
+    default: latest
+  # Of version 1, which started an emulator. They are here so that a workflow that still has one gets told.
+  image:
+    description: Not used any more.
+    default: ""
+    deprecationMessage: EmuFleet has no emulators any more. Apps run on Android 14.
   boot-timeout:
-    description: The seconds to wait for Android.
-    default: "300"
+    description: Not used any more.
+    default: ""
+    deprecationMessage: EmuFleet has no emulators any more, so nothing boots.
   disable-animations:
-    description: "`true` turns the animations of Android off, so that UI tests are faster and steadier."
-    default: "true"
+    description: Not used any more.
+    default: ""
+    deprecationMessage: EmuFleet has no emulators any more.
   free-disk-space:
-    description: "`true` removes CodeQL, Haskell, Swift and .NET from a GitHub-hosted runner, one after the other, until 14 GB are free. A runner with enough space keeps them."
-    default: "true"
+    description: Not used any more.
+    default: ""
+    deprecationMessage: EmuFleet has no emulators any more. It needs about 2 GB.
 outputs:
-  device:
-    description: The name of the device in EmuFleet.
-    value: ${{ steps.device.outputs.device }}
+  phone:
+    description: The name of the phone in EmuFleet.
+    value: ${{ steps.phone.outputs.phone }}
+  app:
+    description: The id of the app in EmuFleet, for `emufleet call`.
+    value: ${{ steps.app.outputs.app }}
   serial:
-    description: The adb serial of the device, such as `emulator-5554`.
-    value: ${{ steps.device.outputs.serial }}
+    description: The address of the app for adb, such as `127.0.0.1:47500`.
+    value: ${{ steps.app.outputs.serial }}
 runs:
   using: composite
   steps:
-    - name: Check the runner
+    - name: Check the inputs
       shell: bash
       run: |
-        if [ "$RUNNER_OS-$RUNNER_ARCH" != Linux-X64 ] || [ ! -e /dev/kvm ]; then
-          echo "::error::The Android emulator needs a Linux x64 runner with KVM, such as ubuntu-latest. This is $RUNNER_OS $RUNNER_ARCH."
-          exit 1
+        fail() { echo "::error::$1"; exit 1; }
+        if [ -n "$IMAGE$BOOT_TIMEOUT$DISABLE_ANIMATIONS$FREE_DISK_SPACE" ]; then
+          fail "setup-emufleet@v2 has no emulator, so image, boot-timeout, disable-animations and free-disk-space are gone. Take them out, give the APK as app, and choose a model with phone: https://emufleet.com/integrations/github-actions"
+        fi
+        if [ "$RUNNER_OS-$RUNNER_ARCH" != Linux-X64 ]; then
+          fail "This action needs a Linux x64 runner, such as ubuntu-latest. This is $RUNNER_OS $RUNNER_ARCH."
         fi
         if [ "$ACCEPT" != true ]; then
-          echo "::error::Set accept-android-licenses to true when you accept Google's license: https://developer.android.com/studio/terms"
-          exit 1
+          fail "Set accept-android-licenses to true when you accept Google's license: https://developer.android.com/studio/terms"
+        fi
+        if [ -n "$APP" ] && [ ! -f "$APP" ]; then
+          fail "There is no file $APP. Build the app in a step before this one."
         fi
       env:
         ACCEPT: ${{ inputs.accept-android-licenses }}
-    - name: Make room for Android
-      shell: bash
-      run: |
-        # 6 GB to install, and 8 GB that the emulator wants before the first start of a device.
-        need=14
-        free() { df --output=avail -BG "$HOME" | tail -n 1 | tr -dc '0-9'; }
-        if [ "$FREE" = true ] && [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
-          for folder in /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/share/dotnet; do
-            if [ "$(free)" -ge "$need" ]; then break; fi
-            if [ ! -d "$folder" ]; then continue; fi
-            echo "$(free) GB are free. Removing $folder."
-            sudo rm -rf "$folder"
-          done
-        fi
-        if [ "$(free)" -lt "$need" ]; then
-          echo "::warning::Only $(free) GB are free, and a new Android device needs about $need GB. If the next steps fail, delete what the job does not use first."
-        fi
-      env:
-        FREE: ${{ inputs.free-disk-space }}
+        APP: ${{ inputs.app }}
+        IMAGE: ${{ inputs.image }}
+        BOOT_TIMEOUT: ${{ inputs.boot-timeout }}
+        DISABLE_ANIMATIONS: ${{ inputs.disable-animations }}
+        FREE_DISK_SPACE: ${{ inputs.free-disk-space }}
     - name: Install EmuFleet
       shell: bash
       run: |
@@ -73,77 +81,70 @@ runs:
         if [ "$VERSION" != latest ]; then tag=("v${VERSION#v}"); fi
         gh release download "${tag[@]}" --repo loruorg/emufleet --dir "$folder" --pattern '*_amd64.deb' --pattern SHA256SUMS.txt
         (cd "$folder" && sha256sum --check --ignore-missing --strict SHA256SUMS.txt)
+        packages=(xvfb)
+        # The runners of GitHub have adb in their Android SDK, but not on the PATH.
+        if [ -x "${ANDROID_HOME:-}/platform-tools/adb" ]; then
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+        elif ! command -v adb > /dev/null; then
+          packages+=(adb)
+        fi
         sudo apt-get update -qq
-        sudo NEEDRESTART_SUSPEND=1 apt-get install -yqq --no-install-recommends "$folder"/*_amd64.deb xvfb > /dev/null
-        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
-        sudo udevadm control --reload-rules
-        sudo udevadm trigger --name-match=kvm
+        sudo NEEDRESTART_SUSPEND=1 apt-get install -yqq --no-install-recommends "$folder"/*_amd64.deb "${packages[@]}" > /dev/null
       env:
         GH_TOKEN: ${{ github.token }}
         VERSION: ${{ inputs.version }}
     - name: Download Android
       shell: bash
       run: |
-        # The app needs a screen.
-        nohup Xvfb :99 -screen 0 1280x800x24 -nolisten tcp > "$RUNNER_TEMP/xvfb.log" 2>&1 &
-        for _ in $(seq 60); do
-          if [ -S /tmp/.X11-unix/X99 ]; then break; fi
-          sleep 0.5
-        done
-        export DISPLAY=:99
-        echo "DISPLAY=$DISPLAY" >> "$GITHUB_ENV"
-        image=()
-        if [ -n "$IMAGE" ]; then image=(--image "$IMAGE"); fi
-        # On a slow runner the app is not ready for the first call. Setup continues where it stopped.
+        # Apps open in windows, so they need a screen.
+        if [ -z "${DISPLAY:-}" ]; then
+          nohup Xvfb :99 -screen 0 1280x1000x24 -nolisten tcp > "$RUNNER_TEMP/xvfb.log" 2>&1 &
+          for _ in $(seq 60); do
+            if [ -S /tmp/.X11-unix/X99 ]; then break; fi
+            sleep 0.5
+          done
+          export DISPLAY=:99
+          echo "DISPLAY=$DISPLAY" >> "$GITHUB_ENV"
+        fi
+        # On a slow runner EmuFleet is not ready for the first call. Setup continues where it stopped.
         for try in 1 2 3; do
-          if emufleet setup --accept-licenses "${image[@]}"; then break; fi
+          if emufleet setup --accept-licenses; then break; fi
           if [ "$try" = 3 ]; then
-            echo "::error::EmuFleet could not set up Android. The lines above say why."
+            echo "::error::EmuFleet could not get the Android files. The lines above say why."
             exit 1
           fi
           sleep 10
         done
         emufleet api on
-      env:
-        IMAGE: ${{ inputs.image }}
-    - name: Start the device
-      id: device
+    - name: Make the phone
+      id: phone
       shell: bash
       run: |
-        name=$(emufleet call list_devices | jq -r '.[0].display_name')
-        id=$(jq -nc --arg id "$name" '{device_id: $id}')
-        emufleet call start_device "$id" > /dev/null
-        record=$(emufleet call wait_for_boot "$(jq -c --argjson s "$TIMEOUT" '. + {timeout_seconds: $s}' <<< "$id")")
-        serial="emulator-$(jq -r .port <<< "$record")"
-        echo "$name runs as $serial"
-        run() { emufleet call shell "$(jq -c --arg c "$1" '. + {command: $c}' <<< "$id")" | jq -r .stdout; }
-        # On a slow runner a new Android can say that its own interface does not respond, on top of the app.
-        run 'settings put global hide_error_dialogs 1'
-        if [ "$ANIMATIONS_OFF" = true ]; then
-          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
-            run "settings put global $scale 0"
-          done
-        fi
-        # A new device opens its own setup screens after the boot, on top of the first app. Wait until home stays.
-        home=0
-        for _ in $(seq 60); do
-          if run 'dumpsys activity activities | grep ResumedActivity' | grep -qi launcher; then home=$((home + 1)); else home=0; fi
-          if [ "$home" = 5 ]; then break; fi
-          sleep 1
-        done
-        data="$HOME/.local/share/emufleet"
-        # A tool with an adb connection of its own, such as Maestro, reads the key here. The device trusts this one.
-        mkdir -p ~/.android
-        if [ ! -e ~/.android/adbkey ]; then cp "$data"/home/.android/adbkey "$data"/home/.android/adbkey.pub ~/.android/; fi
-        echo "$data/sdk/platform-tools" >> "$GITHUB_PATH"
+        # A name of its own: EmuFleet has a first phone that is named after its model.
+        name="CI phone"
+        emufleet call create_phone "$(jq -nc --arg model "$MODEL" --arg name "$name" --arg country "$COUNTRY" '{model_id: $model, name: $name, country: $country}')"
+        echo "phone=$name" >> "$GITHUB_OUTPUT"
+      env:
+        MODEL: ${{ inputs.phone }}
+        COUNTRY: ${{ inputs.country }}
+    - name: Open the app
+      id: app
+      if: inputs.app != ''
+      shell: bash
+      run: |
+        # adb makes its key at its first start, and only an adb with a key can connect.
+        adb start-server
+        app=$(emufleet call add_computer_app "$(jq -nc --arg path "$(realpath "$APP")" --arg phone "$PHONE" '{paths: [$path], phone_id: $phone}')" | jq -er .app.id)
+        on() { jq -nc --arg id "$app" "{app_id: \$id} + $1"; }
+        serial=$(emufleet call update_computer_app "$(on '{adb: true}')" | jq -er .adbAddress)
+        emufleet call open_computer_app "$(on '{}')"
+        adb connect "$serial"
+        timeout 30 adb -s "$serial" wait-for-device
+        echo "ANDROID_SERIAL=$serial" >> "$GITHUB_ENV"
         {
-          echo "ANDROID_ADB_SERVER_PORT=5137"
-          echo "ANDROID_SERIAL=$serial"
-        } >> "$GITHUB_ENV"
-        {
-          echo "device=$name"
+          echo "app=$app"
           echo "serial=$serial"
         } >> "$GITHUB_OUTPUT"
       env:
-        TIMEOUT: ${{ inputs.boot-timeout }}
-        ANIMATIONS_OFF: ${{ inputs.disable-animations }}
+        APP: ${{ inputs.app }}
+        PHONE: ${{ steps.phone.outputs.phone }}

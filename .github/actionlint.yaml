@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/test.yml:
+    ignore:
+      # The test gives an input of version 1 to see that the action refuses it.
+      - avoid using deprecated input "image"
