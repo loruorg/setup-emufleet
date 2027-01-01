@@ -26,7 +26,7 @@ it without Android Studio. `accept-android-licenses: true` says that you accept
 | --- | --- | --- |
 | `accept-android-licenses` | required | `true` when you accept Google's license |
 | `image` | the newest stable Android | The id of a system image, such as `system-images;android-35;google_apis;x86_64`. [All images](https://emufleet.com/android-emulator-system-images) |
-| `version` | `latest` | The version of EmuFleet |
+| `version` | `0.3.1` | The version of EmuFleet. 0.3.1 is the last one with emulators. [Version 2](https://github.com/loruorg/setup-emufleet) of this action runs an app without one |
 | `boot-timeout` | `300` | The seconds to wait for Android |
 | `disable-animations` | `true` | Turns the animations of Android off |
 | `free-disk-space` | `true` | Makes room on a GitHub-hosted runner with less than 14 GB free. It removes CodeQL, Haskell, Swift and .NET, one after the other, until there is enough |

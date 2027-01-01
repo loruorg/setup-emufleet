@@ -9,8 +9,8 @@ inputs:
     description: "`true` when you accept Google's Android SDK license, for the emulator and the system image."
     required: true
   version:
-    description: The version of EmuFleet, such as `0.3.0`.
-    default: latest
+    description: The version of EmuFleet, 0.3.1 or earlier. Later versions have no emulators. `loruorg/setup-emufleet@v2` uses them.
+    default: 0.3.1
   image:
     description: The Android version, as the id of a system image, such as `system-images;android-35;google_apis;x86_64`. Empty takes the newest stable one.
     default: ""
@@ -69,9 +69,9 @@ runs:
       shell: bash
       run: |
         folder=$(mktemp -d "$RUNNER_TEMP/emufleet-XXXX")
-        tag=()
-        if [ "$VERSION" != latest ]; then tag=("v${VERSION#v}"); fi
-        gh release download "${tag[@]}" --repo loruorg/emufleet --dir "$folder" --pattern '*_amd64.deb' --pattern SHA256SUMS.txt
+        # The last version with emulators.
+        if [ "$VERSION" = latest ]; then VERSION=0.3.1; fi
+        gh release download "v${VERSION#v}" --repo loruorg/emufleet --dir "$folder" --pattern '*_amd64.deb' --pattern SHA256SUMS.txt
         (cd "$folder" && sha256sum --check --ignore-missing --strict SHA256SUMS.txt)
         sudo apt-get update -qq
         sudo NEEDRESTART_SUSPEND=1 apt-get install -yqq --no-install-recommends "$folder"/*_amd64.deb xvfb > /dev/null
